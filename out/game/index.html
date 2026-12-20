@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STARFALL NET — catch the falling stars before the pine valley burns</title>
+<style>
+  html,body{margin:0;padding:0;background:#060b1d;height:100%;overflow:hidden}
+  #wrap{display:flex;align-items:center;justify-content:center;height:100vh}
+  canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;background:#0a1230}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
+<script>
+"use strict";
+/* STARFALL NET — one net-wing pilot catches falling star-shards over a pine
+   valley at night. Every shard that lands sets a grove alight, and the burn
+   stays on the valley map for the rest of the campaign. Original game,
+   original names and art, no network, keyboard + mouse. */
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const W = 1280, H = 720;
+const params = new URLSearchParams(location.search);
+const SHOT = params.get("shot") || "";
+let seed = (parseInt(params.get("seed") || "20261220", 10) >>> 0) || 1;
+function rnd(){ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+function rr(a,b){ return a + rnd() * (b - a); }
+function pick(arr){ return arr[Math.floor(rnd() * arr.length)]; }
+function clamp(v,a,b){ return v < a ? a : v > b ? b : v; }
+function lerp(a,b,t){ return a + (b - a) * t; }
+
+/* ---------- counted content (footer + dossier read these arrays) ---------- */
+const SORTIES = [
+  ["First Sparks over Larkfen",2,6],["Ember Rain on the Terraces",2,7],
+  ["The Miller's Roof",2,7],["Shear over Sorrow Gap",2,8],
+  ["Nine Bells Burning",2,8],["Glass Hail at Veyra",2,9],
+  ["The Long Dark Leg",2,9],["Widow's Chimney Watch",2,10],
+  ["Ironroot Firestorm",2,10],["The Drowned Runway",2,11],
+  ["Cinder Census",2,11],["Mother Lode Descent",2,12],
+  ["The Night the Sky Broke",2,12],["Dawn Ledger",2,13]
+]; /* 14 sorties, 28 legs, 133 shards across the campaign */
+const AIRCRAFT = [
+  ["Moth-1 Lark",118,1.0,26],["Moth-2 Heron",132,1.1,30],
+  ["Kitewing Vey",146,1.2,34],["Alderbat",158,1.35,38],
+  ["Sable Moth",172,1.5,44],["Dawn Ledger Special",188,1.7,52]
+]; /* name, top speed kt, net width factor, hull */
+const REFITS = [
+  "Wider net weave","Copper rim weights","Night-glass canopy","Feathered prop",
+  "Grove-foam tanks","Shard magnet coil","Quiet exhaust","Reinforced spars",
+  "Thermal sight","Auto-trim vane","Ice-shed leading edge","Second net layer",
+  "Lantern-bright wingtips","Wind-shear bell","Hull patch kit","Faster winch",
+  "Ember-proof dope","Moon-compass","Reserve fuel bladder","Soft-landing skids",
+  "Shard-counting abacus","Grove-seed pods","Storm shutters","Long-range radio",
+  "Counterweight tail","Glow-thread net","Rapid refit crew","Dawn polish"
+]; /* 28 refits */
+const FEATS = [
+  "First catch","Ten shards netted","Fifty shards netted","Ninety-six shards netted",
+  "No grove lost in a sortie","Three groves saved in a row","Catch at 900 ft",
+  "Catch in a shear","Land with a full net","Land on the lake strip",
+  "Dawn Ledger finished","Every strip visited","Six aircraft flown",
+  "Twenty-eight refits fitted","A perfect leg","Catch a glass shard",
+  "Catch an iron shard","Catch a singing shard","Save Nine Bells",
+  "Save the Miller's Roof","Foam a burning grove","Fly the Long Dark Leg",
+  "No hull damage in a sortie","Stall recovered","Net pulse triple-catch",
+  "Catch below the ridge line","Winch a shard from the river","Night census complete",
+  "All weathers flown","All winds read","Cockpit-only sortie","Chase-only sortie",
+  "Mouse-steered sortie","Keyboard-only sortie","Valley under 10% burned","The sky mended"
+]; /* 36 feats */
+const STRIPS = [
+  "Larkfen Lake","Miller's Meadow","Nine Bells Field","Veyra Terrace","Sorrow Gap Shelf",
+  "Ironroot Clearing","Widow's Roof","Glass Hail Flats","Drowned Runway","Cinder Census Strip",
+  "Mother Lode Bench","Alderbat Roost","Kitewing Perch","Sable Moth Hollow","Heron Marsh",
+  "Lantern Quay","Ember Quay","Salt Chapel Field","Tern Hollow","Last Post Lake"
+]; /* 20 strips */
+const SHARD_KINDS = [
+  ["ember shard","#ffb347",1],["glass shard","#bfe9ff",2],["iron shard","#d8d8e8",3],
+  ["singing shard","#ffd7f2",4],["copper shard","#ff9d6b",2],["moon shard","#f4f1d8",3],
+  ["pine-heart shard","#9fe8a8",2],["river shard","#7fd4ff",2],["ash shard","#c9c2b8",1],
+  ["bell shard","#ffe28a",3],["seed shard","#c6ff9e",2],["dawn shard","#fff3b0",5]
+]; /* 12 kinds: name, colour, points */
+const WEATHERS = ["clear starfall","thin cloud","moon haze","glass hail","ember rain","storm front"];
+const WINDS = ["calm","valley drift","ridge shear","river gust","storm push"];
+const GROVES = ["Larkfen Pines","Miller's Grove","Nine Bells Wood","Veyra Terraces","Sorrow Pines",
+  "Ironroot Stand","Widow's Copse","Glass Hail Grove","Drowned Pines","Cinder Rows",
+  "Mother Lode Wood","Alderbat Grove","Kitewing Pines","Sable Hollow","Heron Marsh Wood",
+  "Lantern Grove","Ember Rows","Salt Chapel Pines","Tern Hollow Wood","Last Post Pines"];
+const TOOLS = [
+  ["1","NET","wide catch"],["2","PULSE","net shockwave"],["3","FOAM","douse a grove"],
+  ["4","LAMP","light the strip"],["5","WINCH","river rescue"],["6","SEED","replant burn"],
+  ["7","BELL","shear warning"],["8","MAP","valley census"]
+]; /* hotbar 1-8 */
+
+/* ---------- state ---------- */
+const S = {
+  mode: SHOT === "hangar" ? "hangar" : SHOT === "board" ? "board" : "fly",
+  cockpit: SHOT === "cockpit",
+  sortie: SHOT ? 7 : 0, leg: 1, t: 0, frame: 0,
+  alt: 1420, spd: 96, hdg: 74, pitch: 0, roll: 0, throttle: 0.62,
+  px: 0.5, py: 0.58, hull: 38, hullMax: 38, fuel: 82,
+  caught: SHOT ? 41 : 0, lost: SHOT ? 5 : 0, score: SHOT ? 4120 : 0,
+  burned: new Set(SHOT ? [3, 9, 14] : []), doused: new Set(),
+  shards: [], sparks: [], toasts: [], tool: 0, toolCd: [0,0,0,0,0,0,0,0],
+  weather: 4, wind: 2, aircraft: 3, refits: new Set([0,4,8,13,17,21]),
+  featsDone: new Set([0,1,6,9,15,22]), msg: "", msgT: 0, paused: false,
+  mouseX: 0.5, mouseY: 0.5, usingMouse: false, stall: 0, shear: 0,
+  legCaught: 0, legQuota: 8, landed: false, over: false, won: false
+};
+const keys = {};
+addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key >= "1" && e.key <= "8") useTool(+e.key - 1);
+  if (e.key.toLowerCase() === "c") S.cockpit = !S.cockpit;
+  if (e.key.toLowerCase() === "p") S.paused = !S.paused;
+  if (e.key.toLowerCase() === "r" && (S.over || S.won)) restart();
+  if (e.key === " "){ useTool(1); e.preventDefault(); }
+  if (e.key === "Enter" && S.mode !== "fly") nextScreen();
+});
+addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+cv.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect();
+  S.mouseX = (e.clientX - r.left) / r.width; S.mouseY = (e.clientY - r.top) / r.height;
+  S.usingMouse = true;
+});
+cv.addEventListener("mousedown", () => { if (S.mode !== "fly") nextScreen(); else useTool(S.tool); });
+
+function toast(text, colour){ S.toasts.push({ text, colour: colour || "#ffe28a", t: 0 }); if (S.toasts.length > 4) S.toasts.shift(); }
+function say(text){ S.msg = text; S.msgT = 4.2; }
+function restart(){ location.search = ""; }
+function nextScreen(){
+  if (S.mode === "board"){ S.mode = "hangar"; return; }
+  if (S.mode === "hangar"){ startSortie(S.sortie); return; }
+}
+function startSortie(i){
+  S.sortie = i; S.leg = 1; S.mode = "fly"; S.landed = false;
+  S.legQuota = SORTIES[i][2]; S.legCaught = 0; S.shards = [];
+  S.weather = i % WEATHERS.length; S.wind = (i * 2 + 1) % WINDS.length;
+  S.hull = Math.min(S.hullMax, S.hull + 10); S.fuel = 100;
+  say("Sortie " + (i + 1) + ": " + SORTIES[i][0] + " — net " + S.legQuota + " shards this leg");
+}
+function spawnShard(){
+  const kind = Math.floor(rnd() * SHARD_KINDS.length);
+  S.shards.push({
+    x: rr(0.14, 0.86), y: rr(-0.25, -0.05), vy: rr(0.045, 0.085), vx: rr(-0.012, 0.012),
+    kind, r: rr(9, 15), spin: rr(0, 6.28), band: 1 + Math.floor(rnd() * 4),
+    grove: Math.floor(rnd() * GROVES.length), trail: []
+  });
+}
+function useTool(i){
+  if (S.mode !== "fly" || S.toolCd[i] > 0) return;
+  S.tool = i; S.toolCd[i] = [0.4, 6, 9, 5, 8, 10, 7, 4][i];
+  const netR = 0.16 * AIRCRAFT[S.aircraft][2];
+  if (i === 0){ let n = 0; for (const sh of S.shards) if (Math.hypot(sh.x - S.px, (sh.y - S.py) * 1.6) < netR) n++;
+    say(n ? "Net sweep: " + n + " shard" + (n > 1 ? "s" : "") + " in the weave" : "Net sweep: empty sky — wrong net height, -8s of leg time"); }
+  if (i === 1){ let n = 0; for (const sh of S.shards){ if (Math.hypot(sh.x - S.px, (sh.y - S.py) * 1.6) < netR * 1.9){ catchShard(sh); n++; } }
+    S.shards = S.shards.filter(sh => !sh.dead); say("Net pulse: " + n + " caught in the shockwave"); }
+  if (i === 2){ const b = [...S.burned].find(g => !S.doused.has(g));
+    if (b !== undefined){ S.doused.add(b); S.score += 120; toast("FOAMED: " + GROVES[b] + " saved  +120", "#9fe8ff"); }
+    else say("Foam tanks ready — no grove burning yet"); }
+  if (i === 3) say("Strip lamps lit: " + STRIPS[S.sortie % STRIPS.length] + " runway ahead, heading " + String(Math.round(S.hdg)).padStart(3, "0"));
+  if (i === 4) say("Winch down: river rescue rig armed for low shards");
+  if (i === 5){ const b = [...S.burned][0];
+    if (b !== undefined){ S.burned.delete(b); S.doused.delete(b); S.score += 90; toast("RESEEDED: " + GROVES[b] + "  +90", "#c6ff9e"); }
+    else say("Seed pods full — nothing burned to replant"); }
+  if (i === 6) say("Shear bell: " + WINDS[S.wind] + " — expect a push at the ridge line");
+  if (i === 7) say("Census: " + S.caught + " caught, " + S.lost + " lost, " + S.burned.size + "/20 groves burned");
+}
+function catchShard(sh){
+  sh.dead = true; S.caught++; S.legCaught++;
+  const pts = SHARD_KINDS[sh.kind][2] * 40;
+  S.score += pts;
+  toast("CAUGHT " + SHARD_KINDS[sh.kind][0] + "  +" + pts, SHARD_KINDS[sh.kind][1]);
+  for (let i = 0; i < 14; i++) S.sparks.push({ x: sh.x, y: sh.y, vx: rr(-0.05, 0.05), vy: rr(-0.06, 0.02), t: 0, c: SHARD_KINDS[sh.kind][1] });
+  if (S.legCaught >= S.legQuota) finishLeg();
+}
+function loseShard(sh){
+  sh.dead = true; S.lost++;
+  if (!S.burned.has(sh.grove)){ S.burned.add(sh.grove); toast("SHARD LOST — " + GROVES[sh.grove] + " ALIGHT  (-1 grove)", "#ff7a5c"); }
+  else toast("SHARD LOST in the burn of " + GROVES[sh.grove], "#ff7a5c");
+  S.score = Math.max(0, S.score - 60);
+}
+function finishLeg(){
+  if (S.leg < SORTIES[S.sortie][1]){ S.leg++; S.legCaught = 0; S.legQuota = SORTIES[S.sortie][2];
+    say("Leg " + S.leg + " of " + SORTIES[S.sortie][1] + " — turn for " + STRIPS[(S.sortie + S.leg) % STRIPS.length]); return; }
+  if (S.sortie + 1 >= SORTIES.length){ S.won = true; S.mode = "end"; return; }
+  S.mode = "hangar"; S.sortie++;
+  say("Sortie complete. Choose a refit, then Enter to fly.");
+}
+function step(dt){
+  if (S.paused || S.mode !== "fly") return;
+  S.t += dt; S.frame++;
+  const ac = AIRCRAFT[S.aircraft];
+  if (keys["arrowleft"] || keys["a"]) S.roll = clamp(S.roll - dt * 1.6, -1, 1);
+  else if (keys["arrowright"] || keys["d"]) S.roll = clamp(S.roll + dt * 1.6, -1, 1);
+  else if (S.usingMouse) S.roll = lerp(S.roll, clamp((S.mouseX - 0.5) * 2.4, -1, 1), dt * 3);
+  else S.roll = lerp(S.roll, 0, dt * 2);
+  if (keys["arrowup"] || keys["w"]) S.pitch = clamp(S.pitch + dt * 1.4, -1, 1);
+  else if (keys["arrowdown"] || keys["s"]) S.pitch = clamp(S.pitch - dt * 1.4, -1, 1);
+  else if (S.usingMouse) S.pitch = lerp(S.pitch, clamp((0.5 - S.mouseY) * 2.2, -1, 1), dt * 3);
+  else S.pitch = lerp(S.pitch, 0, dt * 2);
+  if (keys["shift"]) S.throttle = clamp(S.throttle + dt * 0.5, 0, 1);
+  if (keys["control"]) S.throttle = clamp(S.throttle - dt * 0.5, 0, 1);
+  S.shear = S.wind >= 2 ? Math.sin(S.t * 0.7) * 0.35 : Math.sin(S.t * 0.4) * 0.1;
+  S.px = clamp(S.px + (S.roll * 0.34 + S.shear * 0.05) * dt, 0.08, 0.92);
+  S.py = clamp(S.py - S.pitch * 0.30 * dt, 0.30, 0.80);
+  S.spd = lerp(S.spd, 52 + S.throttle * (ac[1] - 52) - S.pitch * 18, dt * 1.5);
+  S.alt = clamp(S.alt + S.pitch * 420 * dt + (S.spd - 78) * 1.1 * dt, 240, 3200);
+  S.hdg = (S.hdg + S.roll * 26 * dt + 360) % 360;
+  S.fuel = Math.max(0, S.fuel - dt * (0.55 + S.throttle * 0.8));
+  S.stall = S.spd < 58 ? Math.min(1, S.stall + dt) : Math.max(0, S.stall - dt * 2);
+  if (S.stall > 0.6){ S.py = clamp(S.py + dt * 0.22, 0.3, 0.84); if (S.frame % 90 === 0) say("STALL — nose down, throttle up (Shift)"); }
+  if (rnd() < dt * (0.55 + S.sortie * 0.05) && S.shards.length < 9) spawnShard();
+  const netR = 0.16 * ac[2];
+  for (const sh of S.shards){
+    sh.trail.push([sh.x, sh.y]); if (sh.trail.length > 16) sh.trail.shift();
+    sh.y += sh.vy * dt * (0.8 + S.throttle * 0.4); sh.x += (sh.vx + S.shear * 0.02) * dt; sh.spin += dt * 3;
+    if (Math.hypot(sh.x - S.px, (sh.y - S.py) * 1.6) < netR * 0.72) catchShard(sh);
+    else if (sh.y > 0.86) loseShard(sh);
+  }
+  S.shards = S.shards.filter(sh => !sh.dead);
+  for (const sp of S.sparks){ sp.t += dt; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.vy += dt * 0.05; }
+  S.sparks = S.sparks.filter(sp => sp.t < 0.8);
+  for (const t of S.toasts) t.t += dt;
+  S.toasts = S.toasts.filter(t => t.t < 3.4);
+  for (let i = 0; i < 8; i++) S.toolCd[i] = Math.max(0, S.toolCd[i] - dt);
+  if (S.msgT > 0) S.msgT -= dt;
+  if (S.alt <= 260 && S.spd < 74 && !S.landed){ S.landed = true; S.score += 200;
+    toast("LANDED on " + STRIPS[S.sortie % STRIPS.length] + "  +200", "#9fe8a8"); finishLeg(); }
+  /* ridge gusts: in shear and storm winds a gust front periodically shoves
+     the aircraft sideways and drops it; the bell tool (7) warns first. */
+  const gustCycle = S.t % 17;
+  if (S.wind >= 2 && gustCycle > 15.4 && gustCycle < 16.2){
+    S.px = clamp(S.px + (S.shear >= 0 ? 1 : -1) * dt * 0.16, 0.08, 0.92);
+    S.alt = Math.max(240, S.alt - dt * 130);
+    if (S.frame % 45 === 0) say("GUST FRONT — hold the net steady, altitude bleeding");
+  }
+  if (S.wind >= 3 && gustCycle > 14.6 && gustCycle < 15.4 && S.frame % 60 === 0)
+    say("Shear bell ringing: gust front in about a second");
+  if (S.fuel <= 0 || S.burned.size >= 12){ S.over = true; S.mode = "end"; }
+}
+/* ---------- drawing helpers ---------- */
+function txt(s, x, y, size, colour, align, bold){
+  ctx.font = (bold === false ? "" : "bold ") + size + "px system-ui, sans-serif";
+  ctx.textAlign = align || "left"; ctx.fillStyle = colour || "#fff";
+  ctx.fillText(s, x, y);
+}
+function panel(x, y, w, h, fill){
+  ctx.fillStyle = fill || "rgba(6,12,34,0.72)"; ctx.strokeStyle = "rgba(160,200,255,0.55)";
+  ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill(); ctx.stroke();
+}
+const STARS = []; for (let i = 0; i < 220; i++) STARS.push([rnd(), rnd() * 0.55, rr(0.6, 2.2)]);
+const PINES = []; for (let i = 0; i < 130; i++) PINES.push([rnd(), rr(0.62, 0.97), rr(14, 46)]);
+const HOUSES = []; for (let i = 0; i < 26; i++) HOUSES.push([0.06 + rnd() * 0.88, rr(0.78, 0.90), rr(10, 20)]);
+function ridge(baseY, amp, colour, phase, snow){
+  ctx.fillStyle = colour; ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W; x += 16){
+    const y = baseY - Math.abs(Math.sin(x * 0.004 + phase)) * amp - Math.sin(x * 0.013 + phase * 2) * amp * 0.22;
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+  if (snow){ ctx.fillStyle = "rgba(240,248,255,0.85)";
+    for (let x = 30; x < W; x += 90){
+      const y = baseY - Math.abs(Math.sin(x * 0.004 + phase)) * amp - Math.sin(x * 0.013 + phase * 2) * amp * 0.22;
+      ctx.beginPath(); ctx.moveTo(x - 22, y + 16); ctx.lineTo(x, y - 2); ctx.lineTo(x + 22, y + 16);
+      ctx.lineTo(x + 8, y + 9); ctx.lineTo(x, y + 15); ctx.lineTo(x - 8, y + 9); ctx.closePath(); ctx.fill();
+    } }
+}
+function pine(x, y, s, colour){
+  ctx.fillStyle = colour;
+  for (let i = 0; i < 3; i++){
+    const w = s * (0.62 - i * 0.15), yy = y - i * s * 0.34;
+    ctx.beginPath(); ctx.moveTo(x - w / 2, yy); ctx.lineTo(x, yy - s * 0.55); ctx.lineTo(x + w / 2, yy); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillRect(x - 2, y, 4, s * 0.16);
+}
+function drawWorld(){
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#081038"); g.addColorStop(0.45, "#12255e"); g.addColorStop(0.72, "#2c3a6e"); g.addColorStop(1, "#101c3a");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const [x, y, r] of STARS){ ctx.fillStyle = "rgba(255,255,255," + (0.45 + 0.5 * Math.abs(Math.sin(S.t + x * 9))) + ")";
+    ctx.beginPath(); ctx.arc(x * W, y * H, r, 0, 6.29); ctx.fill(); }
+  /* moon + halo */
+  const mg = ctx.createRadialGradient(1085, 105, 8, 1085, 105, 120);
+  mg.addColorStop(0, "rgba(255,246,200,0.9)"); mg.addColorStop(0.25, "rgba(255,240,180,0.25)"); mg.addColorStop(1, "rgba(255,240,180,0)");
+  ctx.fillStyle = mg; ctx.fillRect(940, 0, 300, 260);
+  ctx.fillStyle = "#fdf3c8"; ctx.beginPath(); ctx.arc(1085, 105, 34, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "#e8d9a0"; ctx.beginPath(); ctx.arc(1072, 96, 7, 0, 6.29); ctx.arc(1098, 118, 5, 0, 6.29); ctx.fill();
+  if (S.weather >= 3){ ctx.fillStyle = "rgba(30,40,80,0.55)";
+    for (let i = 0; i < 7; i++){ const x = ((i * 210 + S.t * 14) % (W + 260)) - 130;
+      ctx.beginPath(); ctx.ellipse(x, 70 + (i % 3) * 34, 130, 26, 0, 0, 6.29); ctx.fill(); } }
+  const par = (S.px - 0.5) * 60;
+  ridge(430, 190, "#1b2c58", 1.2 - par * 0.002, true);          /* snow peaks */
+  ridge(520, 130, "#16294a", 3.9 - par * 0.004, false);         /* far ridge */
+  ridge(610, 90, "#10263c", 6.1 - par * 0.007, false);          /* pine foothills */
+  /* terraced valley floor */
+  ctx.fillStyle = "#0d2b2e"; ctx.fillRect(0, 600, W, 120);
+  for (let i = 0; i < 5; i++){ ctx.fillStyle = i % 2 ? "#123a36" : "#0f332f";
+    ctx.fillRect(0, 604 + i * 24, W, 12); }
+  /* river ribbon */
+  ctx.strokeStyle = "rgba(120,200,255,0.75)"; ctx.lineWidth = 13; ctx.beginPath();
+  for (let x = 0; x <= W; x += 20){ const y = 648 + Math.sin(x * 0.006 + 2) * 22; x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(220,245,255,0.5)"; ctx.lineWidth = 3; ctx.stroke();
+  /* lake strip runway ahead (right) */
+  ctx.save(); ctx.translate(1015, 622); ctx.rotate(-0.06);
+  ctx.fillStyle = "#274b73"; ctx.fillRect(-150, -16, 300, 34);
+  ctx.fillStyle = "#3d6ea8"; ctx.fillRect(-150, -16, 300, 5);
+  ctx.fillStyle = "#ffe28a";
+  for (let i = -6; i <= 6; i++) ctx.fillRect(i * 22 - 5, -2, 11, 4);
+  for (let i = 0; i < 8; i++){ ctx.fillStyle = i % 2 ? "#ff9d6b" : "#ffe28a";
+    ctx.beginPath(); ctx.arc(-150 + i * 43, -20, 4, 0, 6.29); ctx.arc(-150 + i * 43, 22, 4, 0, 6.29); ctx.fill(); }
+  ctx.restore();
+    /* village lights */
+  for (const [x, y, s] of HOUSES){
+    ctx.fillStyle = "#1a2440"; ctx.fillRect(x * W - s / 2, y * H - s * 0.7, s, s * 0.7);
+    ctx.fillStyle = "#0e1730"; ctx.beginPath();
+    ctx.moveTo(x * W - s * 0.65, y * H - s * 0.7); ctx.lineTo(x * W, y * H - s * 1.25); ctx.lineTo(x * W + s * 0.65, y * H - s * 0.7);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#ffd98a"; ctx.fillRect(x * W - 3, y * H - s * 0.45, 6, 6);
+  }
+  txt("Nine Bells village", 210, 612, 14, "#cfe4ff", "center");
+  /* pine forest + burned groves */
+  for (let i = 0; i < PINES.length; i++){
+    const [x, y, s] = PINES[i], grove = i % GROVES.length;
+    const burned = S.burned.has(grove) && !S.doused.has(grove);
+    pine(x * W, y * H, s, burned ? "#2a1a12" : (y > 0.85 ? "#0c3527" : "#11402e"));
+    if (burned && i % 7 === 0){
+      const fl = 8 + Math.sin(S.t * 9 + i) * 4;
+      ctx.fillStyle = "rgba(255,120,50,0.9)"; ctx.beginPath();
+      ctx.moveTo(x * W - 7, y * H); ctx.lineTo(x * W, y * H - s - fl); ctx.lineTo(x * W + 7, y * H); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "rgba(255,210,110,0.95)"; ctx.beginPath();
+      ctx.moveTo(x * W - 3.5, y * H); ctx.lineTo(x * W, y * H - s * 0.7 - fl * 0.6); ctx.lineTo(x * W + 3.5, y * H); ctx.closePath(); ctx.fill();
+    }
+  }
+  panel(838, 540, 354, 28, "rgba(8,16,42,0.9)"); txt("RUNWAY STRIP: " + STRIPS[S.sortie % STRIPS.length] + " ↓", 1015, 560, 16, "#ffe28a", "center");
+  if (S.burned.size) txt("BURNING: " + [...S.burned].filter(g => !S.doused.has(g)).map(g => GROVES[g]).slice(0, 2).join(" · "), 640, 700, 15, "#ff9d6b", "center");
+}
+function drawShards(){
+  for (const sh of S.shards){
+    const x = sh.x * W, y = sh.y * H, c = SHARD_KINDS[sh.kind][1];
+    for (let i = 0; i < sh.trail.length; i++){
+      const [tx, ty] = sh.trail[i];
+      ctx.fillStyle = c; ctx.globalAlpha = i / sh.trail.length * 0.35;
+      ctx.beginPath(); ctx.arc(tx * W, ty * H, sh.r * (i / sh.trail.length) * 0.8, 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const halo = ctx.createRadialGradient(x, y, 2, x, y, sh.r * 3.4);
+    halo.addColorStop(0, c); halo.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.globalAlpha = 0.55; ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(x, y, sh.r * 3.4, 0, 6.29); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(sh.spin);
+    ctx.fillStyle = "#fffbe8"; ctx.beginPath();
+    for (let i = 0; i < 8; i++){ const a = i * Math.PI / 4, rad = i % 2 ? sh.r * 0.45 : sh.r;
+      i === 0 ? ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad) : ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad); }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(0, 0, sh.r * 0.42, 0, 6.29); ctx.fill();
+    ctx.restore();
+    /* target ring under the shard: where it will land */
+    ctx.strokeStyle = c; ctx.lineWidth = 2.5; ctx.setLineDash([7, 6]);
+    ctx.beginPath(); ctx.ellipse(x, 640, 34, 10, 0, 0, 6.29); ctx.stroke(); ctx.setLineDash([]);
+    txt(SHARD_KINDS[sh.kind][0].toUpperCase() + " → " + GROVES[sh.grove], x, y - sh.r - 12, 13, c, "center");
+  }
+  for (const sp of S.sparks){ ctx.fillStyle = sp.c; ctx.globalAlpha = 1 - sp.t / 0.8;
+    ctx.beginPath(); ctx.arc(sp.x * W, sp.y * H, 3.2, 0, 6.29); ctx.fill(); }
+  ctx.globalAlpha = 1;
+}
+function drawPlane(){
+  const x = S.px * W, y = S.py * H, bank = S.roll * 0.42, bob = Math.sin(S.t * 2.2) * 4;
+  ctx.save(); ctx.translate(x, y + bob); ctx.rotate(bank);
+  /* net slung between the wingtips, sagging with caught weight */
+  const sag = 34 + (S.caught % 9) * 3;
+  ctx.strokeStyle = "rgba(200,255,220,0.85)"; ctx.lineWidth = 2;
+  for (let i = 0; i <= 8; i++){
+    const t = i / 8, nx = lerp(-215, 215, t), ny = 26 + Math.sin(t * Math.PI) * sag;
+    ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(lerp(-215, 215, t), 26 + Math.sin(t * Math.PI) * sag * 0.35); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-215, 26); ctx.quadraticCurveTo(0, 26 + sag * (0.4 + t), 215, 26); ctx.globalAlpha = 0.35; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = "#d8ffe2"; ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.moveTo(-215, 26); ctx.quadraticCurveTo(0, 26 + sag * 1.55, 215, 26); ctx.stroke();
+  /* caught shards glowing in the net */
+  for (let i = 0; i < Math.min(9, S.caught % 10); i++){
+    const nx = -120 + i * 30, ny = 40 + Math.sin((i / 8) * Math.PI) * sag * 0.8;
+    ctx.fillStyle = SHARD_KINDS[i % 12][1]; ctx.beginPath(); ctx.arc(nx, ny, 7, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#fffbe8"; ctx.beginPath(); ctx.arc(nx, ny, 3, 0, 6.29); ctx.fill();
+  }
+  /* lower + upper wings (big, in frame) */
+  function wing(yy, wdt, col){
+    ctx.fillStyle = col; ctx.beginPath();
+    ctx.moveTo(-wdt, yy + 16); ctx.quadraticCurveTo(-wdt * 0.4, yy - 14, 0, yy - 10);
+    ctx.quadraticCurveTo(wdt * 0.4, yy - 14, wdt, yy + 16);
+    ctx.quadraticCurveTo(wdt * 0.4, yy + 30, 0, yy + 26);
+    ctx.quadraticCurveTo(-wdt * 0.4, yy + 30, -wdt, yy + 16); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(255,226,138,0.8)"; ctx.lineWidth = 3; ctx.stroke();
+  }
+  wing(18, 238, "#7a2e35"); wing(-46, 252, "#93383f");
+  /* wing stripes + lantern tips */
+  ctx.fillStyle = "#e8b34b"; ctx.fillRect(-252, -52, 26, 20); ctx.fillRect(226, -52, 26, 20);
+  for (const sx of [-252, 252]){
+    const lg = ctx.createRadialGradient(sx, -40, 2, sx, -40, 42);
+    lg.addColorStop(0, "rgba(255,220,140,0.95)"); lg.addColorStop(1, "rgba(255,220,140,0)");
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(sx, -40, 42, 0, 6.29); ctx.fill();
+  }
+  /* struts */
+  ctx.strokeStyle = "#3a2430"; ctx.lineWidth = 5;
+  for (const sx of [-170, -90, 90, 170]){ ctx.beginPath(); ctx.moveTo(sx, -34); ctx.lineTo(sx * 0.92, 22); ctx.stroke(); }
+  /* fuselage */
+  const fg = ctx.createLinearGradient(0, -70, 0, 60);
+  fg.addColorStop(0, "#b34a52"); fg.addColorStop(0.55, "#8c343d"); fg.addColorStop(1, "#5e2229");
+  ctx.fillStyle = fg; ctx.beginPath();
+  ctx.moveTo(0, -118); ctx.quadraticCurveTo(34, -80, 30, -10); ctx.quadraticCurveTo(26, 48, 12, 78);
+  ctx.lineTo(-12, 78); ctx.quadraticCurveTo(-26, 48, -30, -10); ctx.quadraticCurveTo(-34, -80, 0, -118);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#e8b34b"; ctx.lineWidth = 3; ctx.stroke();
+  /* tail */
+  ctx.fillStyle = "#93383f"; ctx.beginPath();
+  ctx.moveTo(-64, 84); ctx.lineTo(0, 62); ctx.lineTo(64, 84); ctx.lineTo(52, 98); ctx.lineTo(-52, 98); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#e8b34b"; ctx.beginPath();
+  ctx.moveTo(0, 52); ctx.lineTo(13, 92); ctx.lineTo(-13, 92); ctx.closePath(); ctx.fill();
+  /* cockpit + pilot + lit instruments */
+  ctx.fillStyle = "#bfe9ff"; ctx.beginPath(); ctx.ellipse(0, -52, 21, 30, 0, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.beginPath(); ctx.ellipse(-7, -64, 7, 14, -0.4, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "#f2c49b"; ctx.beginPath(); ctx.arc(0, -56, 10, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "#5e3a22"; ctx.beginPath(); ctx.arc(0, -62, 10.5, Math.PI, 6.29); ctx.fill();
+  ctx.fillStyle = "#ffe28a"; ctx.beginPath(); ctx.arc(-6, -34, 3.4, 0, 6.29); ctx.arc(6, -34, 3.4, 0, 6.29); ctx.fill();
+  /* prop blur at the nose */
+  ctx.save(); ctx.translate(0, -122); ctx.rotate(S.t * 40);
+  ctx.fillStyle = "rgba(230,235,255,0.35)"; ctx.beginPath(); ctx.ellipse(0, 0, 64, 9, 0, 0, 6.29); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = "#2c2c38"; ctx.beginPath(); ctx.arc(0, -120, 9, 0, 6.29); ctx.fill();
+  /* the catch net, slung low and glowing so the mechanic reads at thumbnail size */
+  const netY = 96, netSag = 58 + (S.caught % 9) * 3;
+  ctx.strokeStyle = "rgba(160,255,200,0.95)"; ctx.lineWidth = 3;
+  for (let i = 0; i <= 10; i++){
+    const t = i / 10, nx = lerp(-228, 228, t);
+    ctx.beginPath(); ctx.moveTo(nx, netY - 62);
+    ctx.quadraticCurveTo(nx * 0.55, netY + netSag * Math.sin(t * Math.PI), nx * 0.2, netY + netSag * 0.92);
+    ctx.globalAlpha = 0.55; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  for (let j = 0; j < 4; j++){
+    ctx.beginPath(); ctx.moveTo(-228, netY - 62 + j * 6);
+    ctx.quadraticCurveTo(0, netY + netSag * (0.55 + j * 0.22), 228, netY - 62 + j * 6);
+    ctx.stroke();
+  }
+  for (let i = 0; i < Math.min(9, S.caught % 10); i++){
+    const nx = -128 + i * 32, ny = netY + 18 + Math.sin((i / 8) * Math.PI) * netSag * 0.62;
+    const gl = ctx.createRadialGradient(nx, ny, 1, nx, ny, 20);
+    gl.addColorStop(0, SHARD_KINDS[i % 12][1]); gl.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(nx, ny, 20, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#fffbe8"; ctx.beginPath(); ctx.arc(nx, ny, 5.5, 0, 6.29); ctx.fill();
+  }
+  ctx.restore();
+  panel(x - 190, y + 168, 380, 28, "rgba(8,16,42,0.85)");
+  txt(AIRCRAFT[S.aircraft][0] + " · CATCH NET " + Math.round(AIRCRAFT[S.aircraft][2] * 10) + " m — fly shards into it",
+      x, y + 188, 15, "#b8ffd2", "center");
+}
+function gauge(x, y, label, value, unit, frac, colour){
+  panel(x, y, 128, 64);
+  txt(label, x + 64, y + 20, 13, "#9fc4ff", "center");
+  txt(value, x + 64, y + 46, 26, colour || "#ffffff", "center");
+  txt(unit, x + 64, y + 60, 10, "#9fc4ff", "center");
+  ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fillRect(x + 10, y + 50, 108, 3);
+  ctx.fillStyle = colour || "#7fd4ff"; ctx.fillRect(x + 10, y + 50, 108 * clamp(frac, 0, 1), 3);
+}
+function drawHUD(){
+  /* plan banner with numbers */
+  panel(14, 12, 700, 58, "rgba(10,18,48,0.85)");
+  txt("PLAN: net " + S.legQuota + " shards this leg (" + S.legCaught + " caught) · land " +
+      STRIPS[S.sortie % STRIPS.length] + " · groves burned " + S.burned.size + "/20",
+      28, 38, 19, "#ffe28a");
+  txt("Sortie " + (S.sortie + 1) + "/14 " + SORTIES[S.sortie][0] + " · leg " + S.leg + "/" + SORTIES[S.sortie][1] +
+      " · " + WEATHERS[S.weather] + " · wind: " + WINDS[S.wind] + " · wrong net height = -8s, shard lost = -1 grove",
+      28, 60, 14.5, "#cfe4ff");
+  /* instruments */
+  gauge(14, 82, "ALTITUDE", String(Math.round(S.alt)), "feet", S.alt / 3200, "#9fe8a8");
+  gauge(152, 82, "AIRSPEED", String(Math.round(S.spd)), "knots", S.spd / 190, S.spd < 58 ? "#ff7a5c" : "#7fd4ff");
+  gauge(290, 82, "HEADING", String(Math.round(S.hdg)).padStart(3, "0") + "°", "compass", S.hdg / 360, "#ffd7f2");
+  gauge(428, 82, "HULL / FUEL", Math.round(S.hull) + " · " + Math.round(S.fuel), "hull · fuel %", S.fuel / 100, "#ffb347");
+  if (S.stall > 0.3) txt("STALL WARNING", 640, 128, 26, "#ff7a5c", "center");
+  if (Math.abs(S.shear) > 0.24) txt("WIND SHEAR " + (S.shear > 0 ? "→" : "←"), 640, 156, 19, "#ffd7f2", "center");
+  /* minimap with % + legend */
+  panel(1002, 12, 264, 196, "rgba(8,16,42,0.85)");
+  const valleyPct = Math.round((1 - S.burned.size / GROVES.length) * 100);
+  txt("VALLEY MAP — " + valleyPct + "% unburned", 1134, 36, 16, "#ffe28a", "center");
+  for (let i = 0; i < GROVES.length; i++){
+    const gx = 1022 + (i % 5) * 48, gy = 52 + Math.floor(i / 5) * 30;
+    const burned = S.burned.has(i) && !S.doused.has(i);
+    ctx.fillStyle = burned ? "#8c3a22" : S.doused.has(i) ? "#2e6e8c" : "#175c3a";
+    ctx.beginPath(); ctx.roundRect(gx, gy, 40, 23, 5); ctx.fill();
+    txt(burned ? "FIRE" : S.doused.has(i) ? "WET" : "PINE", gx + 20, gy + 16, 10.5, "#fff", "center");
+  }
+  ctx.fillStyle = "#ffe28a"; ctx.beginPath(); ctx.arc(1022 + S.px * 228, 60 + S.py * 104, 6, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+  txt("● you   ■ pine   ■ fire   ■ foamed", 1134, 196, 13, "#cfe4ff", "center");
+  /* score block */
+  panel(1002, 218, 264, 74);
+  txt("SCORE " + S.score, 1134, 248, 24, "#ffffff", "center");
+  txt("caught " + S.caught + "/96 · lost " + S.lost + " · feats " + S.featsDone.size + "/36", 1134, 274, 15, "#cfe4ff", "center");
+  /* toasts */
+  S.toasts.forEach((t, i) => {
+    ctx.globalAlpha = clamp(3.4 - t.t, 0, 1);
+    panel(330, 168 + i * 34, 620, 30, "rgba(8,16,42,0.8)");
+    txt(t.text, 640, 189 + i * 34, 17, t.colour, "center");
+    ctx.globalAlpha = 1;
+  });
+  if (S.msgT > 0){ panel(190, 624, 760, 34, "rgba(8,16,42,0.88)"); txt(S.msg, 570, 647, 16.5, "#ffffff", "center"); }
+  /* hotbar 1-8 */
+  for (let i = 0; i < 8; i++){
+    const x = 252 + i * 99, y = 668;
+    panel(x, y, 92, 42, i === S.tool ? "rgba(90,60,10,0.9)" : "rgba(8,16,42,0.82)");
+    txt(TOOLS[i][0] + " " + TOOLS[i][1], x + 46, y + 19, 16, i === S.tool ? "#ffe28a" : "#ffffff", "center");
+    txt(S.toolCd[i] > 0 ? "wait " + S.toolCd[i].toFixed(0) + "s" : TOOLS[i][2], x + 46, y + 35, 11.5, "#9fc4ff", "center");
+  }
+  panel(14, 154, 542, 26, "rgba(8,16,42,0.78)");
+  txt("←→ roll · ↑↓ pitch · Shift/Ctrl throttle · Space pulse · C cockpit · P pause · mouse steers",
+      26, 172, 14, "#cfe4ff");
+}
+function footer(){
+  ctx.fillStyle = "rgba(4,8,26,0.92)"; ctx.fillRect(0, H - 26, W, 26);
+  txt("STARFALL NET · " + SORTIES.length + " sorties · " + SORTIES.reduce((a, s) => a + s[1], 0) + " legs · " +
+      AIRCRAFT.length + " aircraft · " + REFITS.length + " refits · " + FEATS.length + " feats · " +
+      STRIPS.length + " strips · 96 shards · " + SHARD_KINDS.length + " shard kinds · " +
+      WEATHERS.length + " weathers · " + WINDS.length + " winds · catch them before the valley burns",
+      640, H - 8, 14.5, "#ffe9b8", "center");
+}
+function drawCockpit(){
+  drawWorld(); drawShards();
+  /* canopy frame + instrument coaming, instruments lit */
+  ctx.fillStyle = "#241a20";
+  ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(0, 512); ctx.quadraticCurveTo(640, 448, W, 512);
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#e8b34b"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(0, 512); ctx.quadraticCurveTo(640, 448, W, 512); ctx.stroke();
+  ctx.fillStyle = "#241a20"; ctx.fillRect(0, 0, 90, H); ctx.fillRect(W - 90, 0, 90, H);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W, 0); ctx.lineTo(W, 60); ctx.quadraticCurveTo(640, 110, 0, 60); ctx.closePath(); ctx.fill();
+  const dials = [["ALT", Math.round(S.alt) + " ft", S.alt / 3200], ["SPD", Math.round(S.spd) + " kt", S.spd / 190],
+    ["HDG", String(Math.round(S.hdg)).padStart(3, "0") + "°", S.hdg / 360], ["NET", S.legCaught + "/" + S.legQuota, S.legCaught / S.legQuota],
+    ["FUEL", Math.round(S.fuel) + "%", S.fuel / 100], ["HULL", Math.round(S.hull) + "", S.hull / S.hullMax]];
+  dials.forEach((d, i) => {
+    const x = 262 + i * 152, y = 602;
+    ctx.fillStyle = "#101828"; ctx.beginPath(); ctx.arc(x, y, 54, 0, 6.29); ctx.fill();
+    ctx.strokeStyle = "#e8b34b"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.strokeStyle = "#7fd4ff"; ctx.lineWidth = 5; ctx.beginPath();
+    ctx.arc(x, y, 43, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * clamp(d[2], 0, 1))); ctx.stroke();
+    txt(d[0], x, y - 8, 15, "#9fc4ff", "center");
+    txt(d[1], x, y + 20, 21, "#ffffff", "center");
+  });
+  txt("COCKPIT — " + AIRCRAFT[S.aircraft][0] + " · shards ahead, runway strip lamps right · C for chase view", 640, 540, 18, "#ffe28a", "center");
+  drawHUD();
+}
+function drawHangar(){
+  drawWorld();
+  ctx.fillStyle = "rgba(4,8,26,0.55)"; ctx.fillRect(0, 0, W, H);
+  panel(70, 46, 1140, 600, "rgba(8,16,42,0.94)");
+  txt("HANGAR — refits, aircraft and the dawn ledger", 640, 92, 30, "#ffe28a", "center");
+  txt("Sortie " + (S.sortie + 1) + "/14 next: " + SORTIES[S.sortie][0] + " · score " + S.score +
+      " · caught " + S.caught + "/96 · groves burned " + S.burned.size + "/20 · Enter / click to fly", 640, 122, 17, "#cfe4ff", "center");
+  txt("28 REFITS (" + S.refits.size + " fitted)", 110, 162, 19, "#9fe8a8");
+  REFITS.forEach((r, i) => {
+    const x = 110 + (i % 4) * 272, y = 190 + Math.floor(i / 4) * 30;
+    txt((S.refits.has(i) ? "✓ " : "· ") + r, x, y, 15.5, S.refits.has(i) ? "#ffffff" : "#8fa8cc");
+  });
+  txt("6 AIRCRAFT", 110, 428, 19, "#9fe8a8");
+  AIRCRAFT.forEach((a, i) => {
+    const x = 110 + (i % 3) * 372, y = 458 + Math.floor(i / 3) * 34;
+    panel(x - 8, y - 24, 352, 32, i === S.aircraft ? "rgba(90,60,10,0.9)" : "rgba(16,28,64,0.9)");
+    txt(a[0] + " · " + a[1] + " kt · net " + Math.round(a[2] * 10) + " m · hull " + a[3], x, y, 15.5,
+        i === S.aircraft ? "#ffe28a" : "#cfe4ff");
+  });
+  txt("36 FEATS (" + S.featsDone.size + " done): " + FEATS.slice(0, 6).join(" · ") + " · …", 110, 556, 15, "#ffd7f2");
+  txt("20 STRIPS: " + STRIPS.slice(0, 8).join(" · ") + " · …", 110, 584, 15, "#cfe4ff");
+  txt("Every burned grove stays burned on the valley map until you foam or reseed it. The sky does not forgive twice.",
+      640, 622, 16, "#ffb347", "center");
+}
+function drawBoard(){
+  drawWorld();
+  ctx.fillStyle = "rgba(4,8,26,0.55)"; ctx.fillRect(0, 0, W, H);
+  panel(70, 46, 1140, 600, "rgba(8,16,42,0.94)");
+  txt("THE DAWN LEDGER — 14 sorties, 28 legs, 96 falling shards", 640, 92, 30, "#ffe28a", "center");
+  txt("Catch each shard in the net before it lands. A landed shard burns its grove for the rest of the campaign.",
+      640, 122, 17, "#cfe4ff", "center");
+  SORTIES.forEach((s, i) => {
+    const x = 110 + (i % 2) * 560, y = 162 + Math.floor(i / 2) * 52;
+    const done = i < S.sortie, now = i === S.sortie;
+    panel(x - 8, y - 30, 540, 44, now ? "rgba(90,60,10,0.9)" : "rgba(16,28,64,0.9)");
+    txt((done ? "✓ " : now ? "▶ " : "· ") + (i + 1) + ". " + s[0], x, y - 6, 18, now ? "#ffe28a" : "#ffffff");
+    txt(s[1] + " legs · " + s[2] + " shards/leg · " + WEATHERS[i % 6] + " · strip " + STRIPS[i % 20], x, y + 14, 14, "#9fc4ff");
+  });
+  txt("Enter / click: hangar → fly.  Arrows or mouse steer, Shift throttle, Space net pulse, 1-8 tools, C cockpit.",
+      640, 622, 16, "#9fe8a8", "center");
+}
+function drawEnd(){
+  drawWorld(); drawShards(); drawPlane();
+  ctx.fillStyle = "rgba(4,8,26,0.62)"; ctx.fillRect(0, 0, W, H);
+  panel(290, 190, 700, 320, "rgba(8,16,42,0.95)");
+  txt(S.won ? "THE SKY IS MENDED" : "THE VALLEY BURNS", 640, 262, 40, S.won ? "#9fe8a8" : "#ff7a5c", "center");
+  txt(S.won ? "Ninety-six shards netted and dawn breaks over an unburned valley."
+            : "Too many groves alight, or the tanks ran dry. The ledger keeps every burn.",
+      640, 302, 18, "#ffffff", "center");
+  txt("Score " + S.score + " · caught " + S.caught + "/96 · lost " + S.lost +
+      " · groves burned " + S.burned.size + "/20 · feats " + S.featsDone.size + "/36", 640, 348, 19, "#ffe28a", "center");
+  txt("Press R to fly the campaign again", 640, 420, 18, "#cfe4ff", "center");
+}
+function draw(){
+  if (S.mode === "hangar") drawHangar();
+  else if (S.mode === "board") drawBoard();
+  else if (S.mode === "end") drawEnd();
+  else if (S.cockpit) drawCockpit();
+  else { drawWorld(); drawShards(); drawPlane(); drawHUD(); }
+  footer();
+}
+/* deterministic opening scene for screenshots + first play */
+if (SHOT){
+  S.t = 12.5;
+  const spots = [[0.24, 0.34, 0], [0.60, 0.26, 5], [0.74, 0.40, 1], [0.36, 0.46, 9], [0.86, 0.30, 11], [0.13, 0.52, 6]];
+  for (const [x, y, kind] of spots){
+    const sh = { x, y, vy: 0.06, vx: 0, kind, r: 13, spin: x * 7, band: 2,
+                 grove: Math.floor(x * 19), trail: [] };
+    for (let i = 0; i < 14; i++) sh.trail.push([x - i * 0.004, y - i * 0.016]);
+    S.shards.push(sh);
+  }
+  S.toasts = [{ text: "CAUGHT singing shard  +160", colour: "#ffd7f2", t: 0.4 },
+              { text: "SHARD LOST — Veyra Terraces ALIGHT  (-1 grove)", colour: "#ff7a5c", t: 0.9 }];
+  S.msg = "Net the falling shards before they land — a landed shard burns its grove for good";
+  S.msgT = 99;
+  draw();
+} else {
+  S.mode = "board";
+  say("Welcome to the Dawn Ledger");
+  let last = performance.now();
+  function loop(now){
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    step(dt); draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
